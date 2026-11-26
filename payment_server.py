@@ -1,6 +1,5 @@
 
 New chat
-⌘
 K
 My Kimi
 Plugins
