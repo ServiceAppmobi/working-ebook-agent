@@ -1,0 +1,10 @@
+google-genai>=3.5.0
+python-dotenv>=1.0.0
+markdown>=3.6
+stripe>=11.0.0
+fastapi>=0.115.0
+uvicorn>=0.32.0
+httpx>=0.28.0
+email-validator>=2.2.0
+# Opcjonalnie do automatycznego eksportu PDF (wymaga bibliotek systemowych Pango/Cairo):
+# weasyprint>=62.0
