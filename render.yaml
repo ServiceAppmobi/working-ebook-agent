@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: ebook-payment-server
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn payment_server:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: GITHUB_REPO
+        sync: false
+      - key: APP_BASE_URL
+        sync: false
+      - key: PRODUCT_PRICE_GROSZE
+        value: "4900"
+      - key: PRODUCT_CURRENCY
+        value: "pln"
