@@ -138,7 +138,6 @@ async def create_checkout_session(req: CheckoutRequest):
 
     session_kwargs = {
         "mode": "payment",
-        "payment_method_types": ["card", "blik", "p24"],
         "customer_email": req.customer_email,
         "line_items": [
             {
@@ -170,7 +169,11 @@ async def create_checkout_session(req: CheckoutRequest):
             payment_intent_data["application_fee_amount"] = STRIPE_PLATFORM_FEE_GROSZE
         session_kwargs["payment_intent_data"] = payment_intent_data
 
-    session = stripe.checkout.Session.create(**session_kwargs)
+    try:
+        session = stripe.checkout.Session.create(**session_kwargs)
+    except stripe.error.StripeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc.user_message or exc))
+
     return {
         "checkout_url": session.url,
         "session_id": session.id,
