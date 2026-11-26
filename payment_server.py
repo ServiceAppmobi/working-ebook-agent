@@ -20,6 +20,7 @@ import httpx
 import stripe
 from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, EmailStr
 
 load_dotenv()
@@ -213,6 +214,90 @@ async def stripe_webhook(request: Request, stripe_signature: str = Header(defaul
         )
 
     return {"status": "ok"}
+
+
+@app.get("/", response_class=HTMLResponse)
+async def landing_page():
+    price_pln = PRODUCT_PRICE_GROSZE / 100
+    return f"""<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spersonalizowany E-book AI — Zamów teraz</title>
+  <style>
+    body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f8fafc; color: #0f172a; margin: 0; padding: 40px 16px; }}
+    .card {{ max-width: 520px; margin: 0 auto; background: #fff; border-radius: 16px; padding: 32px; box-shadow: 0 10px 30px rgba(15,23,42,.08); }}
+    h1 {{ margin: 0 0 8px; font-size: 1.7rem; }}
+    p {{ color: #475569; line-height: 1.6; }}
+    label {{ display: block; font-weight: 600; margin: 18px 0 6px; font-size: 0.95rem; }}
+    input {{ width: 100%; box-sizing: border-box; padding: 12px 14px; border: 1px solid #cbd5e1; border-radius: 10px; font-size: 1rem; }}
+    button {{ width: 100%; margin-top: 22px; padding: 14px; background: #2563eb; color: #fff; border: 0; border-radius: 10px; font-size: 1.05rem; font-weight: 600; cursor: pointer; }}
+    button:hover {{ background: #1d4ed8; }}
+    button:disabled {{ opacity: 0.6; cursor: wait; }}
+    .err {{ color: #dc2626; margin-top: 12px; font-size: 0.95rem; }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Spersonalizowany E-book na zamówienie</h1>
+    <p>Wpisz temat, który Cię interesuje. Nasz agent AI przygotuje dla Ciebie kompletny poradnik z przykładami i checklistą wdrożeniową.</p>
+    <form id="orderForm">
+      <label for="niche">Temat e-booka</label>
+      <input id="niche" type="text" required placeholder="np. AI w marketingu dla małych firm" />
+      <label for="email">Twój adres e-mail</label>
+      <input id="email" type="email" required placeholder="twoj@email.pl" />
+      <button id="btn" type="submit">Zamów i zapłać ({price_pln:.0f} {CURRENCY.upper()})</button>
+      <div id="err" class="err"></div>
+    </form>
+  </div>
+  <script>
+    document.getElementById("orderForm").addEventListener("submit", async (e) => {{
+      e.preventDefault();
+      const btn = document.getElementById("btn");
+      const err = document.getElementById("err");
+      err.textContent = "";
+      btn.disabled = true;
+      btn.textContent = "Przekierowywanie do płatności Stripe...";
+      try {{
+        const res = await fetch("/create-checkout-session", {{
+          method: "POST",
+          headers: {{ "Content-Type": "application/json" }},
+          body: JSON.stringify({{
+            niche: document.getElementById("niche").value,
+            customer_email: document.getElementById("email").value
+          }})
+        }});
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Błąd tworzenia płatności");
+        window.location.href = data.checkout_url;
+      }} catch (ex) {{
+        err.textContent = ex.message;
+        btn.disabled = false;
+        btn.textContent = "Zamów i zapłać ({price_pln:.0f} {CURRENCY.upper()})";
+      }}
+    }});
+  </script>
+</body>
+</html>"""
+
+
+@app.get("/dziekujemy", response_class=HTMLResponse)
+async def thank_you_page():
+    return """<!DOCTYPE html><html lang="pl"><head><meta charset="UTF-8"><title>Dziękujemy!</title></head>
+    <body style="font-family:sans-serif;max-width:520px;margin:60px auto;text-align:center;padding:24px;">
+      <h1>Dziękujemy za zakup!</h1>
+      <p>Twoje zamówienie zostało opłacone. Nasz agent AI właśnie generuje Twój spersonalizowany e-book.</p>
+    </body></html>"""
+
+
+@app.get("/anulowano", response_class=HTMLResponse)
+async def cancel_page():
+    return """<!DOCTYPE html><html lang="pl"><head><meta charset="UTF-8"><title>Płatność anulowana</title></head>
+    <body style="font-family:sans-serif;max-width:520px;margin:60px auto;text-align:center;padding:24px;">
+      <h1>Płatność została anulowana</h1>
+      <p><a href="/">Wróć do formularza zamówienia</a></p>
+    </body></html>"""
 
 
 @app.get("/health")
