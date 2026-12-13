@@ -18,6 +18,11 @@ from dotenv import load_dotenv
 from google import genai
 
 from agent import DEFAULT_MODEL, SYSTEM_INSTRUCTION, call_gemini, markdown_to_html, slugify, try_export_pdf
+from email_verification import (
+    JsonSuppressionStore,
+    classify_smtp_reply,
+    pre_send_check,
+)
 
 load_dotenv()
 
@@ -39,6 +44,20 @@ def send_email_with_attachments(
         print("Pominięto wysyłkę e-mail (brak konfiguracji SMTP lub adresu klienta).")
         return False
 
+    # Weryfikacja przed wysyłką + lista suppression (email_verification.py):
+    # składnia + MX (DNS-over-HTTPS) + sonda SMTP RCPT TO. Zablokowany
+    # port 25 w GitHub Actions = status "unverified", NIE odrzucenie.
+    # Adresy osobiste (Gmail itp.) nigdy nie są odrzucane za samą domenę.
+    # Transakcyjna wysyłka do płacącego klienta: awaria DNS-over-HTTPS
+    # po naszej stronie (mx_unverified) też nie blokuje dostawy.
+    store = JsonSuppressionStore()
+    sendable, reason, _verification = pre_send_check(
+        recipient, store, allow_unverified_mx=True)
+    if not sendable:
+        print(f"Pominięto wysyłkę e-mail do {recipient}: {reason}; "
+              f"statystyki: {store.stats()}")
+        return False
+
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = sender
@@ -52,12 +71,49 @@ def send_email_with_attachments(
             subtype = "pdf" if path.suffix == ".pdf" else "html"
             msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=path.name)
 
-    with smtplib.SMTP(host, port) as server:
-        server.starttls()
-        server.login(user, password)
-        server.send_message(msg)
+    try:
+        with smtplib.SMTP(host, port) as server:
+            server.starttls()
+            server.login(user, password)
+            server.send_message(msg)
+    except smtplib.SMTPRecipientsRefused as exc:
+        # Odrzucenie odbiorcy przez serwer SMTP = sygnał bounce:
+        # user unknown / mailbox full -> suppression na zawsze,
+        # błąd tymczasowy -> pauza (max 3 próby, potem suppression).
+        for refused, (code, message) in exc.recipients.items():
+            verdict = classify_smtp_reply(code, message)
+            if verdict in ("user_unknown", "mailbox_full"):
+                store.record_permanent(refused, verdict)
+            elif verdict == "temporary":
+                store.record_soft(refused, f"smtp_{code}")
+            else:
+                store.record_permanent(refused, f"smtp_rejected_{code}")
+            store.record_attempt(bounced=True)
+            print(f"Odrzucono odbiorcę {refused}: SMTP {code} ({verdict}); "
+                  f"statystyki: {store.stats()}")
+        return False
+    except smtplib.SMTPResponseException as exc:
+        verdict = classify_smtp_reply(exc.smtp_code, exc.smtp_error)
+        if verdict in ("user_unknown", "mailbox_full"):
+            store.record_permanent(recipient, verdict)
+            store.record_attempt(bounced=True)
+        elif verdict == "temporary":
+            store.record_soft(recipient, f"smtp_{exc.smtp_code}")
+            store.record_attempt(bounced=True)
+        else:
+            store.record_attempt()
+        print(f"Błąd SMTP przy wysyłce do {recipient}: {exc.smtp_code} "
+              f"({verdict}); statystyki: {store.stats()}")
+        return False
+    except (smtplib.SMTPException, OSError) as exc:
+        # Błąd połączenia/serwera wysyłającego: nie obciąża adresu klienta.
+        store.record_attempt()
+        print(f"Błąd wysyłki e-mail do {recipient}: {exc}; "
+              f"statystyki: {store.stats()}")
+        return False
 
-    print(f"Wysłano produkt na adres: {recipient}")
+    store.record_attempt(sent=True)
+    print(f"Wysłano produkt na adres: {recipient}; statystyki: {store.stats()}")
     return True
 
 
