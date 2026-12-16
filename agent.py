@@ -2,7 +2,8 @@
 """
 E-book & Digital Product Monetization Agent (Human-in-the-Loop)
 ---------------------------------------------------------------
-Interaktywny agent w Pythonie wykorzystujący Gemini API (google-genai),
+Interaktywny agent w Pythonie wykorzystujący chińskie AI (Qwen/DeepSeek, gdy
+skonfigurowane) z fallbackiem na Gemini API (google-genai),
 który pomaga przejść od pomysłu na niszę do gotowego pakietu produktu cyfrowego:
 1. Analiza niszy i propozycje dochodowych tematów
 2. Spis treści (outline) z Twoją akceptacją
@@ -20,6 +21,8 @@ from typing import Optional
 
 from dotenv import load_dotenv
 from google import genai
+
+from ai_provider import any_ai_key_configured, chinese_chat, chinese_provider
 
 load_dotenv()
 
@@ -62,21 +65,40 @@ def ask_approval(step_name: str) -> Optional[str]:
     return feedback or "Popraw i ulepsz poprzednią propozycję."
 
 
-def call_gemini(
-    client: genai.Client,
+def call_ai(
+    client: Optional[genai.Client],
     prompt: str,
     previous_interaction_id: Optional[str] = None,
 ) -> tuple[str, str]:
+    """Chinese provider first (public e-book text, sanitized), Gemini fallback.
+
+    `client` may be None when only a Chinese key is configured. The returned
+    id continues the conversation on whichever provider answered.
+    """
+    if chinese_provider():
+        text, conversation_id, error = chinese_chat(
+            SYSTEM_INSTRUCTION, prompt, previous_interaction_id)
+        if text:
+            return text, conversation_id or ""
+        print(f"Chińskie AI niedostępne ({error}); fallback na Gemini.")
+    if client is None:
+        raise RuntimeError(
+            "Brak działającego dostawcy AI: ustaw QWEN_API_KEY, "
+            "DEEPSEEK_API_KEY lub GEMINI_API_KEY.")
     kwargs = {
         "model": DEFAULT_MODEL,
         "input": prompt,
         "system_instruction": SYSTEM_INSTRUCTION,
     }
-    if previous_interaction_id:
+    # A Chinese conversation id is meaningless to Gemini; start fresh there.
+    if previous_interaction_id and not previous_interaction_id.startswith(("qwen-", "deepseek-")):
         kwargs["previous_interaction_id"] = previous_interaction_id
-
     interaction = client.interactions.create(**kwargs)
     return interaction.output_text or "", interaction.id
+
+
+# Backwards-compatible alias (runner and older callers).
+call_gemini = call_ai
 
 
 def markdown_to_html(md_text: str, title: str) -> str:
@@ -143,16 +165,17 @@ def try_export_pdf(html_path: Path, pdf_path: Path) -> bool:
 
 
 def main() -> None:
-    if not os.getenv("GEMINI_API_KEY"):
-        print("BŁĄD: Brak zmiennej środowiskowej GEMINI_API_KEY.")
-        print("Skopiuj .env.example do .env i wpisz swój klucz z Google AI Studio.")
+    if not any_ai_key_configured():
+        print("BŁĄD: Brak klucza AI (QWEN_API_KEY, DEEPSEEK_API_KEY lub GEMINI_API_KEY).")
+        print("Skopiuj .env.example do .env i wpisz klucz (Qwen/DeepSeek = taniej, Gemini = fallback).")
         sys.exit(1)
 
-    client = genai.Client()
+    client = genai.Client() if os.getenv("GEMINI_API_KEY") else None
 
     print("=" * 60)
     print("  AGENT PRODUKTÓW CYFROWYCH (E-booki + Pakiet Sprzedażowy)")
-    print(f"  Model: {DEFAULT_MODEL}")
+    provider = chinese_provider()
+    print(f"  Model: {provider[0] + '/' + provider[3] if provider else DEFAULT_MODEL}")
     print("=" * 60)
 
     niche = input("\nW jakiej dziedzinie / niszy chcesz stworzyć e-book? (np. AI dla małych firm, finanse osobiste, fitness): ").strip()

@@ -17,7 +17,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 from google import genai
 
-from agent import DEFAULT_MODEL, SYSTEM_INSTRUCTION, call_gemini, markdown_to_html, slugify, try_export_pdf
+from agent import DEFAULT_MODEL, SYSTEM_INSTRUCTION, call_ai, call_gemini, markdown_to_html, slugify, try_export_pdf
+from ai_provider import any_ai_key_configured
 from email_verification import (
     JsonSuppressionStore,
     classify_smtp_reply,
@@ -118,24 +119,26 @@ def send_email_with_attachments(
 
 
 def run_headless(niche: str, order_id: str, customer_email: str, output_dir: Path) -> Path:
-    if not os.getenv("GEMINI_API_KEY"):
-        print("BŁĄD: Brak zmiennej GEMINI_API_KEY.", file=sys.stderr)
+    if not any_ai_key_configured():
+        print("BŁĄD: Brak klucza AI (QWEN_API_KEY, DEEPSEEK_API_KEY lub GEMINI_API_KEY).", file=sys.stderr)
         sys.exit(1)
 
-    client = genai.Client()
+    # Gemini client only as fallback; Chinese provider is the default.
+    # customer_email is used solely for delivery below, never in a prompt.
+    client = genai.Client() if os.getenv("GEMINI_API_KEY") else None
     timestamp = datetime.now().strftime("%Y%m%d_%H%M")
     project_dir = output_dir / f"{timestamp}_{order_id}_{slugify(niche)}"
     project_dir.mkdir(parents=True, exist_ok=True)
 
     print(f"[1/3] Tworzę spis treści dla zlecenia {order_id} (temat: {niche})...")
-    outline, last_id = call_gemini(
+    outline, last_id = call_ai(
         client,
         f"Przygotuj konkretny spis treści (5-6 rozdziałów + checklista bonusowa) dla praktycznego e-booka na temat: '{niche}'.",
     )
     (project_dir / "01_spis_tresci.md").write_text(outline, encoding="utf-8")
 
     print("[2/3] Generuję pełną treść e-booka...")
-    ebook_md, last_id = call_gemini(
+    ebook_md, last_id = call_ai(
         client,
         "Na podstawie powyższego spisu treści napisz kompletną, gotową do publikacji treść e-booka w Markdownie "
         "(strona tytułowa, konkretne kroki, przykłady, podsumowania i bonusowa checklista na końcu).",
@@ -145,7 +148,7 @@ def run_headless(niche: str, order_id: str, customer_email: str, output_dir: Pat
     ebook_md_path.write_text(ebook_md, encoding="utf-8")
 
     print("[3/3] Generuję opis sprzedażowy i eksportuję HTML/PDF...")
-    sales_md, _ = call_gemini(
+    sales_md, _ = call_ai(
         client,
         "Przygotuj krótki opis sprzedażowy (landing page / Gumroad) oraz 3 posty promocyjne dla tego e-booka w Markdownie.",
         last_id,
